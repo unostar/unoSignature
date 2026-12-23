@@ -104,13 +104,18 @@ final class Config {
 		return sanitize_key($agreement_group) === 'visa_services';
 	}
 
+	public static function is_business_visa_agreement_group(string $agreement_group): bool {
+		return sanitize_key($agreement_group) === 'business_visa_services';
+	}
+
 	/**
-	 * Visa contract text is used for the visa_services group and for any rule that has textarea field UUIDs.
+	 * Visa contract text is used for visa_services, business_visa_services, and any rule that has textarea field UUIDs.
 	 *
 	 * @param array<string, mixed> $rule
 	 */
 	public static function rule_uses_visa_fields(array $rule): bool {
-		if (self::is_visa_agreement_group((string) ($rule['agreement_group'] ?? ''))) {
+		$agreement_group = (string) ($rule['agreement_group'] ?? '');
+		if (self::is_visa_agreement_group($agreement_group) || self::is_business_visa_agreement_group($agreement_group)) {
 			return true;
 		}
 

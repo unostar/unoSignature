@@ -2,6 +2,11 @@
 
 All notable changes to unoSignature will be documented in this file.
 
+## 0.3.4
+
+- Business visa agreement: a public page listed on a `business_visa_services` rule shows a company form. The signer is the representative. Company details go in the sponsor textarea. Position is sent as the recipient city. The signing-request name is last name, first name, and company.
+- Visa and business walk-in signatures stay separate even when they share one Firma template, because the active request stores `agreement_group`.
+
 ## 0.3.3
 
 - Plugin details list the notes for the version shown beside them, including the version that is already installed.

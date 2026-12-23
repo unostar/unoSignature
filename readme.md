@@ -26,11 +26,15 @@ define('FIRMA_OWNER_COPY_EMAIL', 'owner@example.com');
 define('FIRMA_DEBUG', true);
 ```
 
-Signing agreement rules (products, categories, templates) are configured in the admin UI. For **visa_services** rules, set three Firma `template_field_id` UUIDs on the same row (additional applicants, representative, sponsor). No built-in defaults; copy UUIDs from your Firma template.
+Signing agreement rules (products, categories, templates) are configured in the admin UI. For **visa_services** and **business_visa_services** rules, set three Firma `template_field_id` UUIDs on the same row (additional applicants, representative, sponsor). No built-in defaults; copy UUIDs from your Firma template.
 
 ## Visa checkout (`visa_services`)
 
 When the cart matches a signing rule with agreement group `visa_services`, checkout parses TM EPO cart rows by `cssclass` (`firma_primary_*`, `firma_spouse_*`, `firma_representative_*`, `firma_sponsor_*`, additional applicants, minor children) and sends non-empty blocks as read-only Firma `fields[]` overrides. The signer is WooCommerce billing (`recipients[0]` + `custom_fields.birthdate`). Questionnaire fields and EPO toggles are ignored.
+
+## Business visa agreement (`business_visa_services`)
+
+A public page listed on a `business_visa_services` rule shows a company form. The signer is the representative: title, name, surname, position, postal address, telephone, and email. Company details are required: company name, ABN, postal address, telephone, and email. The same visa Firma template is used. Position is sent as the recipient city. The company line is written in the sponsor textarea with no heading. The additional-applicants and representative textareas stay empty. State, postcode, and country are sent as N/A. The signing-request name is last name, first name, and company name.
 
 ## Webhook
 

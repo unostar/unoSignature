@@ -43,11 +43,23 @@ msgstr "Договор отклонён, но ссылка для подписи
 msgid "An error occurred during signing. Please try again."
 msgstr "Во время подписания произошла ошибка. Попробуйте снова."
 
+msgid "ABN"
+msgstr "ABN"
+
 msgid "As in the passport, Latin letters"
 msgstr "Как в паспорте, латинскими буквами"
 
 msgid "Categories"
 msgstr "Категории"
+
+msgid "Company"
+msgstr "Компания"
+
+msgid "Company Name"
+msgstr "Название компании"
+
+msgid "Company name, position and address use Latin letters and digits. ABN is 11 digits. Telephone is 7 to 15 digits."
+msgstr "Название компании, должность и адрес — латиницей и цифрами. ABN — 11 цифр. Телефон — от 7 до 15 цифр."
 
 msgid "Checking signature..."
 msgstr "Проверяем подпись..."
@@ -94,6 +106,12 @@ msgstr "Поле: спонсор"
 msgid "Fill in every field for the parties you selected."
 msgstr "Заполните все поля у отмеченных сторон."
 
+msgid "Fill in the company details."
+msgstr "Заполните данные компании."
+
+msgid "Fill in the representative, including title, name, surname, position, postal address, telephone and email."
+msgstr "Заполните представителя: обращение, имя, фамилию, должность, почтовый адрес, телефон и email."
+
 msgid "Fill in the primary applicant, including title, name, date of birth, address, email and telephone."
 msgstr "Заполните основного заявителя: обращение, имя, дату рождения, адрес, email и телефон."
 
@@ -133,11 +151,14 @@ msgstr "Ключ сохранён; оставьте поле пустым, чт�
 msgid "Last name"
 msgstr "Фамилия"
 
-msgid "Map WooCommerce products, categories, or a public page to a Firma template. Checkout uses the first matching product or category. A public page uses the rule that lists it. Rules without a template ID are ignored on save. For visa_services rules, set the three Firma textarea field UUIDs on the same row."
-msgstr "Сопоставьте товары WooCommerce, категории или публичную страницу с шаблоном Firma. Оформление заказа берёт первое подходящее правило по товару или категории. Публичная страница берёт правило, в котором она указана. Правила без ID шаблона при сохранении отбрасываются. Для правил visa_services укажите в той же строке три UUID текстовых полей Firma."
+msgid "Map WooCommerce products, categories, or a public page to a Firma template. Checkout uses the first matching product or category. A public page uses the rule that lists it. Rules without a template ID are ignored on save. For visa_services and business_visa_services rules, set the three Firma textarea field UUIDs on the same row."
+msgstr "Сопоставьте товары WooCommerce, категории или публичную страницу с шаблоном Firma. Оформление заказа берёт первое подходящее правило по товару или категории. Публичная страница берёт правило, в котором она указана. Правила без ID шаблона при сохранении отбрасываются. Для правил visa_services и business_visa_services укажите в той же строке три UUID текстовых полей Firma."
 
 msgid "Minor child"
 msgstr "Ребенок до 18"
+
+msgid "Name"
+msgstr "Имя"
 
 msgid "Names and country use Latin letters. Address, city and postcode use Latin letters and digits. Telephone is 7 to 15 digits."
 msgstr "Имя, фамилия и страна — латинскими буквами. Адрес, город и индекс — латиницей и цифрами. Телефон — от 7 до 15 цифр."
@@ -147,6 +168,12 @@ msgstr "Правила подписания не заданы."
 
 msgid "Other parties"
 msgstr "Другие стороны"
+
+msgid "Position"
+msgstr "Должность"
+
+msgid "Postal Address"
+msgstr "Почтовый адрес"
 
 msgid "Owner copy email"
 msgstr "Email для копии владельцу"
@@ -220,6 +247,12 @@ msgstr "Спонсор"
 msgid "Spouse / Partner"
 msgstr "Супруг / партнер"
 
+msgid "Surname"
+msgstr "Фамилия"
+
+msgid "Telephone/Messenger"
+msgstr "Телефон/мессенджер"
+
 msgid "The agreement is signed. You can close this page."
 msgstr "Договор подписан. Эту страницу можно закрыть."
 
@@ -253,8 +286,8 @@ msgstr "Использовать тестовый ключ API (без спис�
 msgid "Version %s"
 msgstr "Версия %s"
 
-msgid "Visa textarea fields (optional). Used when agreement group is visa_services."
-msgstr "Поля текстовых областей визы (необязательно). Используются, когда группа договора — visa_services."
+msgid "Visa textarea fields (optional). Used when agreement group is visa_services or business_visa_services."
+msgstr "Поля текстовых областей визы (необязательно). Используются, когда группа договора — visa_services или business_visa_services."
 
 msgid "WhatsApp/Telegram"
 msgstr "WhatsApp/Telegram"
@@ -268,8 +301,8 @@ msgstr "Вы отклонили этот договор. Подписать сн
 msgid "e.g. Paid consultation EN"
 msgstr "например, Paid consultation EN"
 
-msgid "e.g. paid_consultation"
-msgstr "например, paid_consultation"
+msgid "e.g. paid_consultation, visa_services, business_visa_services"
+msgstr "например, paid_consultation, visa_services, business_visa_services"
 
 msgid "unoSignature is a WordPress integration layer for the %s e-signature API."
 msgstr "unoSignature связывает WordPress с API электронной подписи %s."

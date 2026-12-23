@@ -26,6 +26,7 @@ final class Plugin {
 
 		require_once UNOSIGNATURE_PATH . 'includes/class-visa-epo-parser.php';
 		require_once UNOSIGNATURE_PATH . 'includes/class-visa-text-builder.php';
+		require_once UNOSIGNATURE_PATH . 'includes/class-business-text-builder.php';
 		require_once UNOSIGNATURE_PATH . 'includes/class-walkin-agreement.php';
 		require_once UNOSIGNATURE_PATH . 'includes/legacy-consultation.php';
 

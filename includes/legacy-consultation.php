@@ -365,13 +365,18 @@ function uno_build_firma_create_payload(array $rule, string $agreement_group, ar
 	$address = !empty($data['billing_address_1']) ? (string) $data['billing_address_1'] : '';
 	$country = !empty($data['billing_country']) ? (string) $data['billing_country'] : '';
 
+	$dob_stamp = $birthdate !== '' ? strtotime($birthdate) : false;
 	$dob_name = sprintf(
 		'%s-%s-%s-DOB-%s',
 		uno_normalize_request_name_segment($last, true),
 		uno_normalize_request_name_segment($first),
 		str_replace(['.', ',', ' '], '', $title),
-		gmdate('d-M-Y', strtotime($birthdate))
+		$dob_stamp !== false ? gmdate('d-M-Y', $dob_stamp) : 'N/A'
 	);
+	if (\UnoSignature\Config::is_business_visa_agreement_group($agreement_group)) {
+		$company = is_array($parties) && is_array($parties['company'] ?? null) ? $parties['company'] : [];
+		$dob_name = uno_business_request_name($last, $first, (string) ($company['company_name'] ?? ''));
+	}
 
 	$recipient = [
 		'designation'    => 'Signer',
@@ -403,7 +408,25 @@ function uno_build_firma_create_payload(array $rule, string $agreement_group, ar
 		'recipients'  => [$recipient],
 	];
 
-	if (\UnoSignature\Config::rule_uses_visa_fields($rule)) {
+	if (\UnoSignature\Config::is_business_visa_agreement_group($agreement_group)) {
+		$parties = is_array($parties) ? $parties : [];
+		$field_overrides = \UnoSignature\BusinessTextBuilder::build_field_overrides($parties, $rule);
+
+		uno_debug([
+			'scope' => 'business_visa_parsed',
+			'has_representative' => \UnoSignature\BusinessTextBuilder::representative_has_contact($parties),
+			'has_company' => \UnoSignature\BusinessTextBuilder::company_has_contact($parties),
+			'field_override_count' => count($field_overrides),
+		]);
+
+		if ($field_overrides !== []) {
+			$payload['fields'] = $field_overrides;
+		}
+
+		$payload['settings'] = [
+			'send_signing_email' => false,
+		];
+	} elseif (\UnoSignature\Config::rule_uses_visa_fields($rule)) {
 		if ($parties === null) {
 			$parties = \UnoSignature\VisaEpoParser::parse($epo_rows ?? uno_get_cart_tmcartepo());
 		}
@@ -493,6 +516,28 @@ function uno_normalize_request_name_segment(string $value, bool $uppercase = fal
 	return ucwords(strtolower((string) $value), '-');
 }
 
+/**
+ * Business signing-request name: last name, first name, company.
+ */
+function uno_business_request_name(string $last, string $first, string $company): string
+{
+	$parts = [];
+	foreach ([
+		uno_normalize_request_name_segment($last, true),
+		uno_normalize_request_name_segment($first),
+		uno_normalize_request_name_segment($company),
+	] as $segment) {
+		$segment = preg_replace('/[^A-Za-z0-9\\-]+/', '', (string) $segment);
+		$segment = preg_replace('/-+/', '-', (string) $segment);
+		$segment = trim((string) $segment, '-');
+		if ($segment !== '') {
+			$parts[] = $segment;
+		}
+	}
+
+	return $parts !== [] ? implode('-', $parts) : 'Business-Agreement';
+}
+
 // =========================================================================
 // WooCommerce hooks
 // =========================================================================
@@ -563,6 +608,12 @@ add_action('woocommerce_after_checkout_validation', function (array $data, WP_Er
 	$address = !empty($data['billing_address_1']) ? $data['billing_address_1'] : '';
 	$country = !empty($data['billing_country']) ? $data['billing_country'] : '';
 	$active_request = uno_get_active_request($email, $template_id);
+	if (is_array($active_request)) {
+		$stored_group = (string) ($active_request['agreement_group'] ?? '');
+		if ($stored_group !== '' && $stored_group !== (string) $agreement_group) {
+			$active_request = null;
+		}
+	}
 	$create_lock_key = 'firma_create_lock_' . md5(strtolower(trim($email)) . '|' . $template_id);
 	$fingerprint = uno_signing_context_fingerprint($email, $template_id, $agreement_group, $data);
 	uno_debug([
@@ -584,7 +635,11 @@ add_action('woocommerce_after_checkout_validation', function (array $data, WP_Er
 			'agreement_group' => $agreement_group,
 		]);
 		uno_clear_firma_checkout_session();
-		uno_delete_active_request($email, $template_id);
+		$signed_active = uno_get_active_request($email, $template_id);
+		$signed_group = is_array($signed_active) ? (string) ($signed_active['agreement_group'] ?? '') : '';
+		if ($signed_group === '' || $signed_group === (string) $agreement_group) {
+			uno_delete_active_request($email, $template_id);
+		}
 		return;
 	}
 
@@ -651,6 +706,12 @@ add_action('woocommerce_after_checkout_validation', function (array $data, WP_Er
 				$request_id = '';
 				$sign_url = '';
 				$active_request = uno_get_active_request($email, $template_id);
+				if (is_array($active_request)) {
+					$stored_group = (string) ($active_request['agreement_group'] ?? '');
+					if ($stored_group !== '' && $stored_group !== (string) $agreement_group) {
+						$active_request = null;
+					}
+				}
 			}
 		}
 	}
@@ -745,7 +806,7 @@ add_action('woocommerce_after_checkout_validation', function (array $data, WP_Er
 					'request_id' => $request_id,
 				]);
 				if (!empty($request_id) && !empty($sign_url)) {
-					uno_set_active_request($email, $template_id, $request_id, $sign_url, $fingerprint);
+					uno_set_active_request($email, $template_id, $request_id, $sign_url, $fingerprint, $agreement_group);
 					uno_store_firma_checkout_session($request_id, $sign_url, $email, $template_id, $fingerprint);
 
 					$errors->add('esignature_declined_wait', __('You previously declined this agreement. If you change your mind, you can try signing again after 48 hours.', 'unosignature') . ' ' . uno_get_firma_sign_payload($sign_url, $request_id));
@@ -774,7 +835,7 @@ add_action('woocommerce_after_checkout_validation', function (array $data, WP_Er
 				'step' => 'sent_require_signature_notice',
 				'request_id' => $request_id,
 			]);
-			uno_set_active_request($email, $template_id, $request_id, $sign_url, $fingerprint);
+			uno_set_active_request($email, $template_id, $request_id, $sign_url, $fingerprint, $agreement_group);
 			uno_store_firma_checkout_session($request_id, $sign_url, $email, $template_id, $fingerprint);
 			$errors->add('esignature_required', __('This service requires an agreement. Please sign the agreement to continue.', 'unosignature') . ' ' . uno_get_firma_sign_payload($sign_url, $request_id));
 			return;
@@ -795,7 +856,7 @@ add_action('woocommerce_after_checkout_validation', function (array $data, WP_Er
 			return;
 		}
 
-		uno_set_active_request($email, $template_id, $request_id, $sign_url, $fingerprint);
+		uno_set_active_request($email, $template_id, $request_id, $sign_url, $fingerprint, $agreement_group);
 		uno_store_firma_checkout_session($request_id, $sign_url, $email, $template_id, $fingerprint);
 		$errors->add('esignature_required', __('This service requires an agreement. Please sign the agreement to continue.', 'unosignature') . ' ' . uno_get_firma_sign_payload($sign_url, $request_id));
 		return;
@@ -898,7 +959,7 @@ add_action('woocommerce_after_checkout_validation', function (array $data, WP_Er
 		return;
 	}
 
-	uno_set_active_request($email, $template_id, $api['id'], $signing_url, $fingerprint);
+	uno_set_active_request($email, $template_id, $api['id'], $signing_url, $fingerprint, $agreement_group);
 	delete_transient($create_lock_key);
 
 	$errors->add('esignature_required', __('This service requires an agreement. Please sign the agreement to continue.', 'unosignature') . ' ' . uno_get_firma_sign_payload($signing_url, $api['id']));
@@ -1042,7 +1103,8 @@ function uno_set_active_request(
 	string $template_id,
 	string $request_id,
 	string $sign_url,
-	string $fingerprint = ''
+	string $fingerprint = '',
+	string $agreement_group = ''
 ) {
 	$key = uno_active_request_option_key($email, $template_id);
 	update_option($key, [
@@ -1051,6 +1113,7 @@ function uno_set_active_request(
 		'email' => (string) $email,
 		'template_id' => (string) $template_id,
 		'fingerprint' => (string) $fingerprint,
+		'agreement_group' => (string) $agreement_group,
 		'updated_at' => gmdate('c'),
 	], false);
 
@@ -1058,6 +1121,7 @@ function uno_set_active_request(
 	update_option($map_key, [
 		'email' => (string) $email,
 		'template_id' => (string) $template_id,
+		'agreement_group' => (string) $agreement_group,
 	], false);
 	uno_debug([
 		'scope' => 'active_request',
@@ -1747,7 +1811,10 @@ function uno_process_signing_request_completed(array $event_data)
 
 	$email = (string) ($map_value['email'] ?? '');
 	$template_id = (string) ($map_value['template_id'] ?? '');
-	$agreement_group = uno_resolve_agreement_group_by_template($template_id);
+	$agreement_group = (string) ($map_value['agreement_group'] ?? '');
+	if ($agreement_group === '') {
+		$agreement_group = uno_resolve_agreement_group_by_template($template_id);
+	}
 	if ($email === '' || $template_id === '' || $agreement_group === '') {
 		return;
 	}

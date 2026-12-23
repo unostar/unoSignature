@@ -295,7 +295,7 @@ final class Settings {
 
 				<h2><?php esc_html_e('Signing agreement rules', 'unosignature'); ?></h2>
 				<p class="description">
-					<?php esc_html_e('Map WooCommerce products, categories, or a public page to a Firma template. Checkout uses the first matching product or category. A public page uses the rule that lists it. Rules without a template ID are ignored on save. For visa_services rules, set the three Firma textarea field UUIDs on the same row.', 'unosignature'); ?>
+					<?php esc_html_e('Map WooCommerce products, categories, or a public page to a Firma template. Checkout uses the first matching product or category. A public page uses the rule that lists it. Rules without a template ID are ignored on save. For visa_services and business_visa_services rules, set the three Firma textarea field UUIDs on the same row.', 'unosignature'); ?>
 				</p>
 				<div class="unosignature-template-map" id="unosignature-template-map">
 					<?php if (empty($template_map)) : ?>
@@ -677,7 +677,7 @@ final class Settings {
 							type="text"
 							name="<?php echo esc_attr($name_prefix); ?>[agreement_group]"
 							value="<?php echo esc_attr($agreement_group); ?>"
-							placeholder="<?php esc_attr_e('e.g. paid_consultation', 'unosignature'); ?>"
+							placeholder="<?php esc_attr_e('e.g. paid_consultation, visa_services, business_visa_services', 'unosignature'); ?>"
 						/>
 					</div>
 					<div class="unosignature-template-map-row__field">
@@ -693,7 +693,7 @@ final class Settings {
 				</div>
 
 				<div class="unosignature-template-map-row__visa-fields">
-					<p class="description"><?php esc_html_e('Visa textarea fields (optional). Used when agreement group is visa_services.', 'unosignature'); ?></p>
+					<p class="description"><?php esc_html_e('Visa textarea fields (optional). Used when agreement group is visa_services or business_visa_services.', 'unosignature'); ?></p>
 					<div class="unosignature-template-map-row__field">
 						<label><?php esc_html_e('Field: additional applicants', 'unosignature'); ?></label>
 						<input

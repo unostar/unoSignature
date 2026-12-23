@@ -30,19 +30,25 @@ final class WalkinAgreement {
 		'address'  => '^[A-Za-z0-9\\s.,\\-/\'#]+$',
 		'postcode' => '^[A-Za-z0-9][A-Za-z0-9 \\-]*$',
 		'phone'    => '^\\+?[0-9()\\s-]+$',
+		'company'  => '^[A-Za-z0-9&.,\'\\/()\\-\\s]+$',
+		'abn'      => '^[0-9][0-9 ]*$',
+		'position' => '^[A-Za-z0-9&.,\'\\/()\\-\\s]+$',
 	];
 
 	/**
 	 * @var array<string, string>
 	 */
 	private const FIELD_FORMAT = [
-		'first_name'  => 'name',
-		'last_name'   => 'name',
-		'address'     => 'address',
-		'city_region' => 'address',
-		'country'     => 'name',
-		'postcode'    => 'postcode',
-		'messenger'   => 'phone',
+		'first_name'   => 'name',
+		'last_name'    => 'name',
+		'address'      => 'address',
+		'city_region'  => 'address',
+		'country'      => 'name',
+		'postcode'     => 'postcode',
+		'messenger'    => 'phone',
+		'company_name' => 'company',
+		'abn'          => 'abn',
+		'position'     => 'position',
 	];
 
 	private const ADULT_FIELDS = [
@@ -67,12 +73,17 @@ final class WalkinAgreement {
 		}
 
 		$post = get_post();
-		if (!$post instanceof \WP_Post || !self::is_agreement_page($post)) {
+		if (!$post instanceof \WP_Post) {
+			return $content;
+		}
+
+		$rule = self::rule_for_page((int) $post->ID);
+		if ($rule === null) {
 			return $content;
 		}
 
 		$content = str_replace('[unosignature_visa_agreement]', '', $content);
-		return $content . self::render_form();
+		return $content . self::render_form($rule);
 	}
 
 	public static function register_routes(): void {
@@ -94,10 +105,18 @@ final class WalkinAgreement {
 			return self::error_response(self::text('expired'), 403);
 		}
 
-		$parties = self::parties_from_post($posted);
+		$page_id = absint($posted['unosignature_walkin_page'] ?? $request->get_param('unosignature_walkin_page'));
+		$rule = self::rule_for_page($page_id);
+		if ($rule === null) {
+			return self::error_response(self::text('not_configured'), 500);
+		}
+
+		$agreement_group = (string) ($rule['agreement_group'] ?? '');
+		$is_business = Config::is_business_visa_agreement_group($agreement_group);
+		$parties = $is_business ? self::business_parties_from_post($posted) : self::parties_from_post($posted);
 		$primary = is_array($parties['primary'] ?? null) ? $parties['primary'] : [];
-		$signer = self::signer_from_primary($primary);
-		$parties_error = self::included_sections_error($posted);
+		$signer = $is_business ? self::signer_from_business_representative($parties) : self::signer_from_primary($primary);
+		$parties_error = $is_business ? self::business_sections_error($posted) : self::included_sections_error($posted);
 		if (is_wp_error($signer) || $parties_error instanceof \WP_Error) {
 			$fields = [];
 			$message = '';
@@ -117,24 +136,19 @@ final class WalkinAgreement {
 			return self::error_response($message, 400, $fields);
 		}
 
-		$page_id = absint($posted['unosignature_walkin_page'] ?? $request->get_param('unosignature_walkin_page'));
-		$rule = self::rule_for_page($page_id);
-		if ($rule === null) {
-			return self::error_response(self::text('not_configured'), 500);
-		}
-
 		$api_key = Config::get_firma_api_key();
 		if ($api_key === '') {
 			return self::error_response(self::text('unavailable'), 500);
 		}
 
 		$template_id = (string) $rule['template_id'];
-		$agreement_group = (string) ($rule['agreement_group'] ?? '');
 		$email = (string) $signer['billing_email'];
 		$fingerprint = uno_signing_context_fingerprint($email, $template_id, $agreement_group, $signer, [], $parties);
 		$active = uno_get_active_request($email, $template_id);
+		$active_group = is_array($active) ? (string) ($active['agreement_group'] ?? '') : '';
+		$same_group = $active_group === '' || $active_group === $agreement_group;
 
-		if (is_array($active)) {
+		if (is_array($active) && $same_group) {
 			$active_id = (string) ($active['request_id'] ?? '');
 			$active_fp = (string) ($active['fingerprint'] ?? '');
 			$same_attempt = $active_fp !== '' && hash_equals($active_fp, $fingerprint);
@@ -180,7 +194,8 @@ final class WalkinAgreement {
 			$template_id,
 			$created['request_id'],
 			$created['sign_url'],
-			$fingerprint
+			$fingerprint,
+			$agreement_group
 		);
 
 		return new \WP_REST_Response([
@@ -189,7 +204,14 @@ final class WalkinAgreement {
 		], 200);
 	}
 
-	private static function render_form(): string {
+	/**
+	 * @param array<string, mixed> $rule
+	 */
+	private static function render_form(array $rule): string {
+		if (Config::is_business_visa_agreement_group((string) ($rule['agreement_group'] ?? ''))) {
+			return self::render_business_form();
+		}
+
 		$labels = self::labels();
 		ob_start();
 		echo '<form id="unosignature-walkin" class="unosignature-walkin" method="post" action="" novalidate>';
@@ -225,6 +247,37 @@ final class WalkinAgreement {
 
 		self::repeater('additional', $labels['adult'], $labels['add_adult'], $labels['remove'], false);
 		self::repeater('children', $labels['child'], $labels['add_child'], $labels['remove'], true);
+		echo '</div>';
+
+		echo '<p id="unosignature-walkin-status" role="status"></p>';
+		echo '<p class="unosignature-walkin-actions">';
+		echo '<button type="submit" id="unosignature-walkin-submit">' . esc_html($labels['submit']) . '</button>';
+		echo '</p>';
+		echo '</form>';
+		self::print_script($labels);
+		return (string) ob_get_clean();
+	}
+
+	private static function render_business_form(): string {
+		$labels = self::labels();
+		ob_start();
+		echo '<form id="unosignature-walkin" class="unosignature-walkin" method="post" action="" novalidate>';
+		echo '<input type="hidden" name="unosignature_walkin_token" value="' . esc_attr(self::form_token()) . '">';
+		echo '<input type="hidden" name="unosignature_walkin_page" value="' . esc_attr((string) get_queried_object_id()) . '">';
+
+		echo '<div class="unosignature-walkin-board">';
+		echo '<div class="unosignature-walkin-col" data-col="left">';
+		echo '<fieldset class="unosignature-walkin-party unosignature-walkin-primary">';
+		echo '<legend>' . esc_html($labels['representative']) . '</legend>';
+		self::business_representative_fields();
+		echo '</fieldset>';
+		echo '</div>';
+		echo '<div class="unosignature-walkin-col" data-col="right">';
+		echo '<fieldset class="unosignature-walkin-party unosignature-walkin-company">';
+		echo '<legend>' . esc_html($labels['company']) . '</legend>';
+		self::company_fields();
+		echo '</fieldset>';
+		echo '</div>';
 		echo '</div>';
 
 		echo '<p id="unosignature-walkin-status" role="status"></p>';
@@ -279,6 +332,39 @@ final class WalkinAgreement {
 			'sponsor'               => self::adult_from_input($posted['sponsor'] ?? []),
 			'additional_applicants' => $additional,
 			'minor_children'        => $children,
+		];
+	}
+
+	/**
+	 * @param array<string, mixed> $posted
+	 * @return array<string, mixed>
+	 */
+	private static function business_parties_from_post(array $posted): array {
+		$rep_input = is_array($posted['representative'] ?? null) ? $posted['representative'] : [];
+		$rep_title = sanitize_text_field((string) ($rep_input['title'] ?? ''));
+		$representative = [
+			'title'      => in_array($rep_title, self::TITLES, true) ? $rep_title : '',
+			'first_name' => sanitize_text_field((string) ($rep_input['first_name'] ?? '')),
+			'last_name'  => sanitize_text_field((string) ($rep_input['last_name'] ?? '')),
+			'position'   => sanitize_text_field((string) ($rep_input['position'] ?? '')),
+			'address'    => sanitize_text_field((string) ($rep_input['address'] ?? '')),
+			'email'      => sanitize_text_field((string) ($rep_input['email'] ?? '')),
+			'messenger'  => sanitize_text_field((string) ($rep_input['messenger'] ?? '')),
+		];
+
+		$company_input = is_array($posted['company'] ?? null) ? $posted['company'] : [];
+		$company = [
+			'company_name' => sanitize_text_field((string) ($company_input['company_name'] ?? '')),
+			'abn'          => sanitize_text_field((string) ($company_input['abn'] ?? '')),
+			'address'      => sanitize_text_field((string) ($company_input['address'] ?? '')),
+			'messenger'    => sanitize_text_field((string) ($company_input['messenger'] ?? '')),
+			'email'        => sanitize_text_field((string) ($company_input['email'] ?? '')),
+		];
+
+		return [
+			'primary'        => $representative,
+			'company'        => $company,
+			'representative' => $representative,
 		];
 	}
 
@@ -381,6 +467,72 @@ final class WalkinAgreement {
 	}
 
 	/**
+	 * Company fields are always required. The representative is the signer.
+	 *
+	 * @param array<string, mixed> $posted
+	 */
+	private static function business_sections_error(array $posted): ?\WP_Error {
+		$empty = [];
+		$format = [];
+		$bad_email = [];
+
+		$company = is_array($posted['company'] ?? null) ? $posted['company'] : [];
+		self::collect_named_errors(
+			$company,
+			'company',
+			[
+				'company_name' => 'company',
+				'abn'          => 'abn',
+				'address'      => 'address',
+				'messenger'    => 'phone',
+				'email'        => 'email',
+			],
+			$empty,
+			$format,
+			$bad_email
+		);
+
+		if ($empty !== []) {
+			return new \WP_Error('walkin_parties', self::text('company_incomplete'), ['fields' => array_values(array_merge($empty, $format, $bad_email))]);
+		}
+		if ($format !== []) {
+			return new \WP_Error('walkin_format', self::text('business_format'), ['fields' => array_values(array_merge($format, $bad_email))]);
+		}
+		if ($bad_email !== []) {
+			return new \WP_Error('walkin_email', self::text('email_invalid'), ['fields' => $bad_email]);
+		}
+
+		return null;
+	}
+
+	/**
+	 * @param array<string, mixed> $input
+	 * @param array<string, string> $fields
+	 * @param array<int, string> $empty
+	 * @param array<int, string> $format
+	 * @param array<int, string> $bad_email
+	 */
+	private static function collect_named_errors(array $input, string $prefix, array $fields, array &$empty, array &$format, array &$bad_email): void {
+		foreach ($fields as $field => $kind) {
+			$value = trim((string) ($input[$field] ?? ''));
+			$name = $prefix . '[' . $field . ']';
+			if ($value === '') {
+				$empty[] = $name;
+				continue;
+			}
+			if ($kind === 'email') {
+				if (!is_email($value)) {
+					$bad_email[] = $name;
+				}
+				continue;
+			}
+			if ($kind !== '' && !self::matches_format($kind, $value)) {
+				$format[] = $name;
+			}
+		}
+	}
+
+	/**
 	 * @param array<string, mixed> $input
 	 * @param array<int, string> $empty
 	 * @param array<int, string> $format
@@ -433,6 +585,10 @@ final class WalkinAgreement {
 		if (preg_match('~' . $pattern . '~', $value) !== 1) {
 			return false;
 		}
+		if ($kind === 'abn') {
+			$digits = preg_replace('/\D/', '', $value);
+			return strlen((string) $digits) === 11;
+		}
 		if ($kind !== 'phone') {
 			return true;
 		}
@@ -446,6 +602,78 @@ final class WalkinAgreement {
 	 * @param array<string, string> $primary
 	 * @return array<string, string>|\WP_Error
 	 */
+	/**
+	 * @param array<string, mixed> $parties
+	 * @return array<string, string>|\WP_Error
+	 */
+	private static function signer_from_business_representative(array $parties) {
+		$representative = is_array($parties['representative'] ?? null) ? $parties['representative'] : [];
+		$first = trim((string) ($representative['first_name'] ?? ''));
+		$last = trim((string) ($representative['last_name'] ?? ''));
+		$title = trim((string) ($representative['title'] ?? ''));
+		$email = trim((string) ($representative['email'] ?? ''));
+		$phone = trim((string) ($representative['messenger'] ?? ''));
+		$address = trim((string) ($representative['address'] ?? ''));
+		$position = trim((string) ($representative['position'] ?? ''));
+
+		$missing = [];
+		foreach ([
+			'title'      => 'representative[title]',
+			'first_name' => 'representative[first_name]',
+			'last_name'  => 'representative[last_name]',
+			'position'   => 'representative[position]',
+			'address'    => 'representative[address]',
+			'email'      => 'representative[email]',
+			'messenger'  => 'representative[messenger]',
+		] as $key => $name) {
+			if (trim((string) ($representative[$key] ?? '')) === '') {
+				$missing[] = $name;
+			}
+		}
+		if ($title !== '' && !in_array($title, self::TITLES, true)) {
+			$missing[] = 'representative[title]';
+		}
+
+		$format = [];
+		foreach ([
+			'first_name' => 'name',
+			'last_name'  => 'name',
+			'position'   => 'position',
+			'address'    => 'address',
+			'messenger'  => 'phone',
+		] as $field => $kind) {
+			$value = trim((string) ($representative[$field] ?? ''));
+			if ($value !== '' && !self::matches_format($kind, $value)) {
+				$format[] = 'representative[' . $field . ']';
+			}
+		}
+		$email_fields = ($email !== '' && !is_email($email)) ? ['representative[email]'] : [];
+
+		if ($missing !== []) {
+			return new \WP_Error('walkin_incomplete', self::text('business_incomplete'), ['fields' => array_values(array_merge($missing, $format, $email_fields))]);
+		}
+		if ($format !== []) {
+			return new \WP_Error('walkin_format', self::text('business_format'), ['fields' => array_values(array_merge($format, $email_fields))]);
+		}
+		if ($email_fields !== []) {
+			return new \WP_Error('walkin_email', self::text('email_invalid'), ['fields' => $email_fields]);
+		}
+
+		return [
+			'billing_first_name' => $first,
+			'billing_last_name'  => $last,
+			'billing_title'      => $title,
+			'billing_birthdate'  => '',
+			'billing_email'      => $email,
+			'billing_phone'      => $phone,
+			'billing_address_1'  => $address,
+			'billing_city'       => $position !== '' ? $position : 'N/A',
+			'billing_state'      => 'N/A',
+			'billing_postcode'   => 'N/A',
+			'billing_country'    => 'N/A',
+		];
+	}
+
 	private static function signer_from_primary(array $primary) {
 		$first = trim((string) ($primary['first_name'] ?? ''));
 		$last = trim((string) ($primary['last_name'] ?? ''));
@@ -515,6 +743,26 @@ final class WalkinAgreement {
 		}
 		echo '</select>';
 		echo '</label>';
+	}
+
+	private static function company_fields(): void {
+		$labels = self::labels();
+		self::input_field('company[company_name]', $labels['company_name'], 'text', true);
+		self::input_field('company[abn]', $labels['abn'], 'text', true);
+		self::input_field('company[address]', $labels['postal_address'], 'text', true);
+		self::input_field('company[messenger]', $labels['telephone'], 'tel', true);
+		self::input_field('company[email]', $labels['email'], 'email', true);
+	}
+
+	private static function business_representative_fields(): void {
+		$labels = self::labels();
+		self::title_fields('representative[title]', $labels['title'], true);
+		self::input_field('representative[first_name]', $labels['rep_first_name'], 'text', true, $labels['passport']);
+		self::input_field('representative[last_name]', $labels['rep_last_name'], 'text', true, $labels['passport']);
+		self::input_field('representative[position]', $labels['position'], 'text', true);
+		self::input_field('representative[address]', $labels['postal_address'], 'text', true);
+		self::input_field('representative[messenger]', $labels['telephone'], 'tel', true);
+		self::input_field('representative[email]', $labels['email'], 'email', true);
 	}
 
 	private static function adult_fields(string $prefix, bool $required): void {
@@ -722,6 +970,7 @@ final class WalkinAgreement {
 	private static function labels(): array {
 		return [
 			'primary'            => __('Primary applicant', 'unosignature'),
+			'company'            => __('Company', 'unosignature'),
 			'others'             => __('Other parties', 'unosignature'),
 			'spouse'             => __('Spouse / Partner', 'unosignature'),
 			'representative'     => __('Representative', 'unosignature'),
@@ -731,6 +980,13 @@ final class WalkinAgreement {
 			'title'              => __('Title', 'unosignature'),
 			'first_name'         => __('First name', 'unosignature'),
 			'last_name'          => __('Last name', 'unosignature'),
+			'rep_first_name'     => __('Name', 'unosignature'),
+			'rep_last_name'      => __('Surname', 'unosignature'),
+			'company_name'       => __('Company Name', 'unosignature'),
+			'abn'                => __('ABN', 'unosignature'),
+			'position'           => __('Position', 'unosignature'),
+			'postal_address'     => __('Postal Address', 'unosignature'),
+			'telephone'          => __('Telephone/Messenger', 'unosignature'),
 			'address'            => __('Address', 'unosignature'),
 			'city_region'        => __('City, region', 'unosignature'),
 			'postcode'           => __('Postal / ZIP code', 'unosignature'),
@@ -749,8 +1005,11 @@ final class WalkinAgreement {
 			'expired'            => __('The form expired. Reload the page and try again.', 'unosignature'),
 			'incomplete'         => __('Fill in the primary applicant, including title, name, date of birth, address, email and telephone.', 'unosignature'),
 			'parties_incomplete' => __('Fill in every field for the parties you selected.', 'unosignature'),
+			'business_incomplete' => __('Fill in the representative, including title, name, surname, position, postal address, telephone and email.', 'unosignature'),
+			'company_incomplete' => __('Fill in the company details.', 'unosignature'),
 			'email_invalid'      => __('Enter a valid email address.', 'unosignature'),
 			'format'             => __('Names and country use Latin letters. Address, city and postcode use Latin letters and digits. Telephone is 7 to 15 digits.', 'unosignature'),
+			'business_format'    => __('Company name, position and address use Latin letters and digits. ABN is 11 digits. Telephone is 7 to 15 digits.', 'unosignature'),
 			'date_invalid'       => __('Enter a date of birth.', 'unosignature'),
 			'birthdate_invalid'  => __('Enter the primary applicant date of birth.', 'unosignature'),
 			'not_configured'     => __('The visa agreement is not configured.', 'unosignature'),
@@ -773,8 +1032,11 @@ final class WalkinAgreement {
 			'declined'      => $labels['declined'],
 			'incomplete'    => $labels['incomplete'],
 			'parties_incomplete' => $labels['parties_incomplete'],
+			'business_incomplete' => $labels['business_incomplete'],
+			'company_incomplete' => $labels['company_incomplete'],
 			'email_invalid' => $labels['email_invalid'],
 			'format'        => $labels['format'],
+			'business_format' => $labels['business_format'],
 			'patterns'      => self::FORMAT_RULES,
 			'fieldFormat'   => self::FIELD_FORMAT,
 			'error'         => $labels['error'],
@@ -915,6 +1177,7 @@ final class WalkinAgreement {
 				const valueMatches = function (kind, value) {
 					if (!kind || !patterns[kind]) return true;
 					if (!patterns[kind].test(value)) return false;
+					if (kind === 'abn') return value.replace(/\D/g, '').length === 11;
 					if (kind !== 'phone') return true;
 					const digits = value.replace(/\D/g, '').length;
 					return digits >= 7 && digits <= 15;
@@ -1101,11 +1364,15 @@ final class WalkinAgreement {
 					const invalid = clientInvalidFields();
 					if (invalid.length) {
 						markInvalid(invalid);
+						const signerPrefix = form.querySelector('[name="representative[first_name]"]') ? 'representative[' : 'primary[';
 						const emptyPrimary = invalid.some(function (field) {
-							return field.name && field.name.indexOf('primary[') === 0 && field.value.trim() === '';
+							return field.name && field.name.indexOf(signerPrefix) === 0 && field.value.trim() === '';
+						});
+						const emptyCompany = invalid.some(function (field) {
+							return field.name && field.name.indexOf('company[') === 0 && field.value.trim() === '';
 						});
 						const emptyParty = invalid.some(function (field) {
-							const other = field.type === 'checkbox' || (field.name && field.name.indexOf('primary[') !== 0);
+							const other = field.type === 'checkbox' || (field.name && field.name.indexOf(signerPrefix) !== 0 && field.name.indexOf('company[') !== 0);
 							return other && (field.type === 'checkbox' || field.value.trim() === '');
 						});
 						const badEmail = invalid.some(function (field) {
@@ -1114,10 +1381,11 @@ final class WalkinAgreement {
 						const badFormat = invalid.some(function (field) {
 							return field.dataset.reason === 'format';
 						});
-						let message = settings.incomplete;
-						if (!emptyPrimary && emptyParty) message = settings.parties_incomplete;
-						else if (!emptyPrimary && !emptyParty && badFormat) message = settings.format;
-						else if (!emptyPrimary && !emptyParty && badEmail) message = settings.email_invalid;
+						let message = form.querySelector('[name^="company["]') ? settings.business_incomplete : settings.incomplete;
+						if (!emptyPrimary && emptyCompany) message = settings.company_incomplete;
+						else if (!emptyPrimary && emptyParty) message = settings.parties_incomplete;
+						else if (!emptyPrimary && !emptyParty && !emptyCompany && badFormat) message = form.querySelector('[name^="company["]') ? settings.business_format : settings.format;
+						else if (!emptyPrimary && !emptyParty && !emptyCompany && badEmail) message = settings.email_invalid;
 						setStatus(message, 'error');
 						button.disabled = false;
 						return;
